@@ -1,143 +1,107 @@
-#include <cstdio>
-#include "pico/stdlib.h"
-
-// -------------------------------------------------------------------
-// TensorFlow Lite Micro (via pico-tflmicro)
-// -------------------------------------------------------------------
-// Biblioteca disponível em: git clone https://github.com/raspberrypi/pico-tflmicro.git
-#include "tensorflow/lite/micro/micro_interpreter.h"
-#include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
-#include "tensorflow/lite/micro/tflite_bridge/micro_error_reporter.h"
-#include "tensorflow/lite/schema/schema_generated.h"
-
-// Modelo convertido em array C (gerado via xxd -i no Colab)
-#include "mpu_mlp_float.h"
-
-// API em C que será chamada pelo main.c
 #include "tflm_wrapper.h"
 
-// -------------------------------------------------------------------
-// Objetos estáticos do TFLM
-// -------------------------------------------------------------------
-namespace
+#include "mpu_cnn_int8_model.h"
+
+#include "tensorflow/lite/micro/micro_interpreter.h"
+#include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
+#include "tensorflow/lite/schema/schema_generated.h"
+// #include "tensorflow/lite/version.h"
+
+// Arena (ajuste se precisar)
+static constexpr int kTensorArenaSize = 120 * 1024;
+alignas(16) static uint8_t tensor_arena[kTensorArenaSize];
+
+static const tflite::Model *model_ptr = nullptr;
+static tflite::MicroInterpreter *interpreter_ptr = nullptr;
+static TfLiteTensor *input_ptr = nullptr;
+static TfLiteTensor *output_ptr = nullptr;
+
+// Inicialização do TFLM
+extern "C" int tflm_init(void)
 {
+    model_ptr = tflite::GetModel(mpu_cnn_int8_model);
+    if (!model_ptr)
+        return 1;
+    if (model_ptr->version() != TFLITE_SCHEMA_VERSION)
+        return 2;
 
-    // tamanho da arena de tensores (ajuste se der erro de memória)
-    constexpr int kTensorArenaSize = 8 * 1024;
-    alignas(16) static uint8_t tensor_arena[kTensorArenaSize];
-
-    // logger de erros
-    static tflite::MicroErrorReporter micro_error_reporter;
-    static tflite::ErrorReporter *error_reporter = &micro_error_reporter;
-
-    // modelo e intérprete
-    static const tflite::Model *model = nullptr;
-
-    // registrador de operações (número de ops que vamos registrar)
-    static tflite::MicroMutableOpResolver<4> resolver;
-
-    // intérprete e tensores de entrada/saída
-    static tflite::MicroInterpreter *interpreter = nullptr;
-    static TfLiteTensor *input_tensor = nullptr;
-    static TfLiteTensor *output_tensor = nullptr;
-
-} // namespace
-
-// -------------------------------------------------------------------
-// Inicializa o modelo TFLM
-// -------------------------------------------------------------------
-int tflm_init_model(void)
-{
-    // Aponta para o modelo dentro do array mpu_mlp_float_tflite
-    model = tflite::GetModel(mpu_mlp_float_tflite);
-    if (model == nullptr)
-    {
-        printf("Erro: modelo nulo.\n");
-        return -1;
-    }
-
-    // Registrar apenas as operações usadas pelo MLP do mpu
-    // (FullyConnected + Relu + Softmax + Reshape)
+    // Resolver mínimo (para a CNN proposta)
+    static tflite::MicroMutableOpResolver<8> resolver;
+    resolver.AddConv2D();
+    resolver.AddMean(); // GlobalAveragePooling2D -> MEAN
     resolver.AddFullyConnected();
-    resolver.AddRelu();
     resolver.AddSoftmax();
     resolver.AddReshape();
+    resolver.AddQuantize();
+    resolver.AddDequantize();
 
-    // Cria o intérprete estático usando a arena
+    // Interpreter estático (evita new em alguns cenários)
     static tflite::MicroInterpreter static_interpreter(
-        model,
-        resolver,
-        tensor_arena,
-        kTensorArenaSize,
-        nullptr, // resource variables
-        nullptr, // profiler
-        false    // use_recording_allocator
-    );
+        model_ptr, resolver, tensor_arena, kTensorArenaSize);
+    interpreter_ptr = &static_interpreter;
 
-    interpreter = &static_interpreter;
+    if (interpreter_ptr->AllocateTensors() != kTfLiteOk)
+        return 3;
 
-    // Aloca os tensores
-    if (interpreter->AllocateTensors() != kTfLiteOk)
-    {
-        printf("AllocateTensors falhou.\n");
-        return -2;
-    }
+    input_ptr = interpreter_ptr->input(0);
+    output_ptr = interpreter_ptr->output(0);
+    if (!input_ptr || !output_ptr)
+        return 4;
 
-    input_tensor = interpreter->input(0);
-    output_tensor = interpreter->output(0);
-
-    if (!input_tensor || !output_tensor)
-    {
-        printf("Erro ao obter tensores de entrada/saida.\n");
-        return -3;
-    }
-
-    printf("TFLM inicializado com sucesso.\n");
-    printf("Dimensoes input: ");
-    for (int i = 0; i < input_tensor->dims->size; i++)
-    {
-        printf("%d ", input_tensor->dims->data[i]);
-    }
-    printf("\n");
-
-    printf("Dimensoes output: ");
-    for (int i = 0; i < output_tensor->dims->size; i++)
-    {
-        printf("%d ", output_tensor->dims->data[i]);
-    }
-    printf("\n");
+    // Esperado: int8
+    if (input_ptr->type != kTfLiteInt8)
+        return 5;
+    if (output_ptr->type != kTfLiteInt8)
+        return 6;
 
     return 0;
 }
 
-// -------------------------------------------------------------------
-// Executa uma inferência no modelo mpu
-// -------------------------------------------------------------------
-int tflm_infer(const float in_features[3], float out_scores[3])
+extern "C" int8_t *tflm_input_ptr(int *nbytes)
 {
-    if (!interpreter || !input_tensor || !output_tensor)
-    {
+    if (!input_ptr)
+        return nullptr;
+    if (nbytes)
+        *nbytes = input_ptr->bytes;
+    return input_ptr->data.int8;
+}
+
+extern "C" int8_t *tflm_output_ptr(int *nbytes)
+{
+    if (!output_ptr)
+        return nullptr;
+    if (nbytes)
+        *nbytes = output_ptr->bytes;
+    return output_ptr->data.int8;
+}
+
+extern "C" float tflm_input_scale(void)
+{
+    return input_ptr ? input_ptr->params.scale : 0.0f;
+}
+extern "C" int tflm_input_zero_point(void)
+{
+    return input_ptr ? input_ptr->params.zero_point : 0;
+}
+extern "C" float tflm_output_scale(void)
+{
+    return output_ptr ? output_ptr->params.scale : 0.0f;
+}
+extern "C" int tflm_output_zero_point(void)
+{
+    return output_ptr ? output_ptr->params.zero_point : 0;
+}
+
+extern "C" int tflm_invoke(void)
+{
+    if (!interpreter_ptr)
+        return 1;
+    return (interpreter_ptr->Invoke() == kTfLiteOk) ? 0 : 2;
+}
+
+extern "C" int tflm_arena_used_bytes(void)
+{
+    if (!interpreter_ptr)
         return -1;
-    }
-
-    // Copia os 3 atributos de entrada para o tensor de input
-    for (int i = 0; i < 3; i++)
-    {
-        input_tensor->data.f[i] = in_features[i];
-    }
-
-    // Executa o modelo
-    if (interpreter->Invoke() != kTfLiteOk)
-    {
-        printf("Invoke falhou.\n");
-        return -2;
-    }
-
-    // Copia as 3 saídas (uma por classe)
-    for (int i = 0; i < 3; i++)
-    {
-        out_scores[i] = output_tensor->data.f[i];
-    }
-
-    return 0;
+    return (int)interpreter_ptr->arena_used_bytes();
 }

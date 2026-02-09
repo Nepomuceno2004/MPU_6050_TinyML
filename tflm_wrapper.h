@@ -1,22 +1,31 @@
-#ifndef TFLM_WRAPPER_H_
-#define TFLM_WRAPPER_H_
+#pragma once
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// Inicializa o modelo (aloca tensores etc.)
-// Retorna 0 em sucesso, <0 em erro.
-int tflm_init_model(void);
+// Retorna 0 se OK, !=0 se erro
+int  tflm_init(void);
 
-// Executa uma inferência.
-// in_features: 3 entradas do mpu (normalizadas da mesma forma que no Python)
-// out_scores: 3 saídas (probabilidades ou scores para cada classe)
-// Retorna 0 em sucesso, <0 em erro.
-int tflm_infer(const float in_features[3], float out_scores[3]);
+// Ponteiro para o buffer de entrada (INT8) e quantidade de bytes
+int8_t*  tflm_input_ptr(int* nbytes);
+
+// Ponteiro para o buffer de saída (INT8) e quantidade de bytes
+int8_t*  tflm_output_ptr(int* nbytes);
+
+// Quantização (scale e zero_point) de input/output
+float tflm_input_scale(void);
+int   tflm_input_zero_point(void);
+float tflm_output_scale(void);
+int   tflm_output_zero_point(void);
+
+// Executa inferência: 0 OK, !=0 erro
+int  tflm_invoke(void);
+
+// Diagnóstico
+int  tflm_arena_used_bytes(void);
 
 #ifdef __cplusplus
 }
 #endif
-
-#endif  // TFLM_WRAPPER_H_

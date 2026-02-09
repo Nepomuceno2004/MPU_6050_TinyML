@@ -1,3 +1,4 @@
+# == DO NOT EDIT THE FOLLOWING LINES for the Raspberry Pi Pico VS Code Extension to work ==
 if(WIN32)
     set(USERHOME $ENV{USERPROFILE})
 else()
@@ -12,38 +13,79 @@ if (EXISTS ${picoVscode})
 endif()
 # ====================================================================================
 cmake_minimum_required(VERSION 3.13)
+
+# == Pico SDK ==
+include(pico_sdk_import.cmake)
+
+project(MPU_6050_TinyML C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set(PICO_BOARD pico_w CACHE STRING "Board type")
-include(pico_sdk_import.cmake)
-project(MPU_6050_TinyML C CXX ASM)
+
+# If you pass -DPICO_BOARD=... on the command line, this will be overridden.
+set(PICO_BOARD pico_w CACHE STRING "Pico board")
+
 pico_sdk_init()
 
-add_subdirectory(lib/pico-tflmicro EXCLUDE_FROM_ALL)
+# ------------------------------------------------------------------------------
+# pico-tflmicro
+#   Your error log shows Ninja compiling pico-tflmicro *tests* (very long paths)
+#   and failing to create dependency files on Windows.
+#   So we explicitly disable pico-tflmicro tests/examples/benchmarks and add the
+#   subdirectory as EXCLUDE_FROM_ALL.
+# ------------------------------------------------------------------------------
+
+# Common CMake test switch
+set(BUILD_TESTING OFF CACHE BOOL "Disable building tests" FORCE)
+
+# These option names are used by pico-tflmicro in many versions; if a given
+# variable is unknown it is simply ignored by CMake.
+set(PICO_TFLMICRO_BUILD_TESTS OFF CACHE BOOL "Disable pico-tflmicro tests" FORCE)
+set(PICO_TFLMICRO_BUILD_EXAMPLES OFF CACHE BOOL "Disable pico-tflmicro examples" FORCE)
+set(PICO_TFLMICRO_BUILD_BENCHMARKS OFF CACHE BOOL "Disable pico-tflmicro benchmarks" FORCE)
+
+# Add pico-tflmicro (vendored in ./pico-tflmicro)
+add_subdirectory(pico-tflmicro pico-tflmicro-build EXCLUDE_FROM_ALL)
+
+# Detect the correct pico-tflmicro library target name (varies by fork/version)
+set(TFLM_TARGET "")
+foreach(candidate IN ITEMS pico_tflmicro pico-tflmicro tflmicro pico_tflmicro_lib)
+    if(TARGET ${candidate})
+        set(TFLM_TARGET ${candidate})
+        break()
+    endif()
+endforeach()
+
+if(TFLM_TARGET STREQUAL "")
+    message(FATAL_ERROR
+        "Could not find a pico-tflmicro library target after add_subdirectory(). "
+        "Expected one of: pico_tflmicro, pico-tflmicro, tflmicro, pico_tflmicro_lib."
+    )
+endif()
 
 add_executable(MPU_6050_TinyML
     MPU_6050_TinyML.c
     tflm_wrapper.cpp
-    tflm_wrapper.h
-    mpu_mlp_float.h
 )
 
 pico_set_program_name(MPU_6050_TinyML "MPU_6050_TinyML")
 pico_set_program_version(MPU_6050_TinyML "0.1")
 
+# I/O
 pico_enable_stdio_uart(MPU_6050_TinyML 0)
 pico_enable_stdio_usb(MPU_6050_TinyML 1)
-
-target_link_libraries(MPU_6050_TinyML
-    pico_stdlib
-    hardware_sync
-    pico-tflmicro
-)
 
 target_include_directories(MPU_6050_TinyML PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}
 )
 
+target_link_libraries(MPU_6050_TinyML PRIVATE
+    pico_stdlib
+    hardware_i2c
+    hardware_gpio
+    #pico_cyw43_arch_none
+    ${TFLM_TARGET}
+)
+
 pico_add_extra_outputs(MPU_6050_TinyML)
+
 
