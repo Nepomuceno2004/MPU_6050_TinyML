@@ -26,14 +26,6 @@ set(PICO_BOARD pico_w CACHE STRING "Pico board")
 
 pico_sdk_init()
 
-# ------------------------------------------------------------------------------
-# pico-tflmicro
-#   Your error log shows Ninja compiling pico-tflmicro *tests* (very long paths)
-#   and failing to create dependency files on Windows.
-#   So we explicitly disable pico-tflmicro tests/examples/benchmarks and add the
-#   subdirectory as EXCLUDE_FROM_ALL.
-# ------------------------------------------------------------------------------
-
 # Common CMake test switch
 set(BUILD_TESTING OFF CACHE BOOL "Disable building tests" FORCE)
 
@@ -82,7 +74,6 @@ target_link_libraries(MPU_6050_TinyML PRIVATE
     pico_stdlib
     hardware_i2c
     hardware_gpio
-    #pico_cyw43_arch_none
     ${TFLM_TARGET}
 )
 
