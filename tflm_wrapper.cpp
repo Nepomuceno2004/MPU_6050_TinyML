@@ -1,6 +1,6 @@
 #include "tflm_wrapper.h"
 
-#include "mpu_cnn_int8_model.h"
+#include "mpu_int8_model.h"
 
 #include "tensorflow/lite/micro/micro_interpreter.h"
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
@@ -19,13 +19,12 @@ static TfLiteTensor *output_ptr = nullptr;
 // Inicialização do TFLM
 extern "C" int tflm_init(void)
 {
-    model_ptr = tflite::GetModel(mpu_cnn_int8_model);
+    model_ptr = tflite::GetModel(mpu_int8_model);
     if (!model_ptr)
         return 1;
     if (model_ptr->version() != TFLITE_SCHEMA_VERSION)
         return 2;
 
-    // Resolver mínimo (para a CNN proposta)
     static tflite::MicroMutableOpResolver<8> resolver;
     resolver.AddConv2D();
     resolver.AddMean(); // GlobalAveragePooling2D -> MEAN
